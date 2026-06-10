@@ -11,4 +11,4 @@ copy "C:\SFML\SFML-3.1.0\bin\sfml-window-d-3.dll"   "build\Debug\"
 copy "C:\SFML\SFML-3.1.0\bin\sfml-system-d-3.dll"   "build\Debug\"
 
 Запуск:
-build\Debug\arkanoid.exe — двойной клик.
+build\Debug\arkanoid.exe
