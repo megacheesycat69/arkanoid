@@ -1,0 +1,3 @@
+C:/Games/arkanoid/build/CMakeFiles/arkanoid.dir
+C:/Games/arkanoid/build/CMakeFiles/ALL_BUILD.dir
+C:/Games/arkanoid/build/CMakeFiles/ZERO_CHECK.dir

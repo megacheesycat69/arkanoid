@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"C:/Games/arkanoid/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}
