@@ -8,9 +8,7 @@
 #include <algorithm>
 #include <optional>
 
-// ═══════════════════════════════════════════════════════════════
 //  Конструктор
-// ═══════════════════════════════════════════════════════════════
 Game::Game()
     : win(sf::VideoMode({(unsigned)WIN_W, (unsigned)WIN_H}), "Arkanoid")
 {
@@ -24,12 +22,10 @@ Game::Game()
     resetGame();
 }
 
-// ═══════════════════════════════════════════════════════════════
 //  Инициализация / сброс
-// ═══════════════════════════════════════════════════════════════
 void Game::resetGame() {
-    score = 0;   losses = 0;
-    gameOver = false; win_condition = false;
+    score = 0;  losses = 0;
+    gameOver = false;  win_condition = false;
     paddleW = 110.f;
     globalBallSpeed = 280.f;
     bottomShield = false;
@@ -53,71 +49,60 @@ void Game::resetGame() {
 
 void Game::buildBlocks() {
     blocks.clear();
-    BonusType bonusPool[] = {
-        BO_PADDLE_WIDE, BO_PADDLE_NARROW, BO_BALL_FAST,
-        BO_BALL_SLOW,   BO_STICKY,        BO_BOTTOM_SHIELD, BO_EXTRA_BALL
-    };
+    constexpr int BONUS_POOL_SIZE = 7;
 
     for (int r = 0; r < ROWS; r++) {
         for (int c = 0; c < COLS; c++) {
-            Block blk;
+            std::unique_ptr<IBlock> blk;
             int roll = rand() % 100;
-            if      (roll < 8)  blk.type = BT_INDESTRUCTIBLE;
-            else if (roll < 20) blk.type = BT_BONUS;
-            else if (roll < 32) blk.type = BT_SPEED;
-            else if (roll < 50) blk.type = BT_MULTI_HP;
-            else                blk.type = BT_NORMAL;
 
-            blk.hp         = (blk.type == BT_MULTI_HP) ? (rand() % 4 + 2) : 1;
-            blk.hasBonus   = (blk.type == BT_BONUS);
-            blk.hiddenBonus = bonusPool[rand() % 7];
+            if (roll < 8) {
+                blk = std::make_unique<IndestructibleBlock>();
+            } else if (roll < 20) {
+                auto b = std::make_unique<BonusBlock>();
+                b->bonusIndex = rand() % BONUS_POOL_SIZE;
+                blk = std::move(b);
+            } else if (roll < 32) {
+                blk = std::make_unique<SpeedBlock>();
+            } else if (roll < 50) {
+                auto m = std::make_unique<MultiHpBlock>();
+                m->hp = rand() % 4 + 2;
+                blk = std::move(m);
+            } else {
+                blk = std::make_unique<NormalBlock>();
+            }
 
             float x = BLK_OFF_X + c * (BLOCK_W + 4.f);
             float y = BLK_OFF_Y + r * (BLOCK_H + 4.f);
-            blk.shape.setSize({BLOCK_W - 2, BLOCK_H - 2});
-            blk.shape.setPosition({x, y});
-            blk.shape.setFillColor(blockColor(blk.type, blk.hp));
-            blk.alive = true;
-            blocks.push_back(blk);
+            blk->shape.setSize({BLOCK_W - 2, BLOCK_H - 2});
+            blk->shape.setPosition({x, y});
+            blk->shape.setFillColor(blockColor(*blk));
+            blk->alive = true;
+            blocks.push_back(std::move(blk));
         }
     }
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  Спавн объектов
-// ═══════════════════════════════════════════════════════════════
+//Спавн объектов
 void Game::spawnBall(float ox, float oy) {
     Ball b;
     b.shape.setRadius(BALL_RADIUS);
     b.shape.setOrigin({BALL_RADIUS, BALL_RADIUS});
     b.shape.setFillColor(sf::Color::White);
     b.shape.setPosition({WIN_W / 2.f + ox, PADDLE_Y - 30.f + oy});
-    b.sticky    = true;
+    b.sticky     = true;
     b.stickyOffX = ox;
-    b.vel       = {0, 0};
-    b.alive     = true;
+    b.vel        = {0, 0};
+    b.alive      = true;
     balls.push_back(b);
 }
 
-void Game::spawnFallingBonus(float x, float y, BonusType bt) {
-    FallingBonus fb;
-    fb.shape.setSize({24.f, 14.f});
-    fb.shape.setPosition({x, y});
-    fb.type  = bt;
-    fb.alive = true;
-
-    sf::Color col;
-    switch (bt) {
-        case BO_PADDLE_WIDE:   col = sf::Color(  0, 255, 100); break;
-        case BO_PADDLE_NARROW: col = sf::Color(255, 100,   0); break;
-        case BO_BALL_FAST:     col = sf::Color(255,  50,  50); break;
-        case BO_BALL_SLOW:     col = sf::Color(100, 100, 255); break;
-        case BO_STICKY:        col = sf::Color(200, 200,   0); break;
-        case BO_BOTTOM_SHIELD: col = sf::Color(255, 255,   0); break;
-        case BO_EXTRA_BALL:    col = sf::Color(  0, 255, 255); break;
-    }
-    fb.shape.setFillColor(col);
-    bonuses.push_back(fb);
+void Game::spawnFallingBonus(float x, float y, int bonusIndex) {
+    auto fb = makeBonusByIndex(bonusIndex);
+    fb->shape.setSize({24.f, 14.f});
+    fb->shape.setPosition({x, y});
+    fb->shape.setFillColor(fb->capsuleColor());
+    bonuses.push_back(std::move(fb));
 }
 
 void Game::spawnMovingBlock() {
@@ -130,15 +115,11 @@ void Game::spawnMovingBlock() {
     movingBlock->alive = true;
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  Физика мяча
-// ═══════════════════════════════════════════════════════════════
+//Физика мяча
 void Game::launchBall(Ball& b) {
     float angle = (float)(rand() % 60 + 60) * 3.14159f / 180.f;
     b.vel = { globalBallSpeed * cosf(angle - 3.14159f / 2), -globalBallSpeed };
-    float len = sqrtf(b.vel.x * b.vel.x + b.vel.y * b.vel.y);
-    b.vel.x = b.vel.x / len * globalBallSpeed;
-    b.vel.y = b.vel.y / len * globalBallSpeed;
+    normalizeBall(b);
     b.sticky = false;
 }
 
@@ -150,80 +131,23 @@ void Game::normalizeBall(Ball& b) {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  Применение бонуса
-// ═══════════════════════════════════════════════════════════════
-void Game::applyBonus(BonusType bt) {
-    switch (bt) {
-        case BO_PADDLE_WIDE:
-            paddleW = std::min(paddleW + 40.f, 220.f);
-            paddle.setSize({paddleW, 14.f});
-            paddle.setOrigin({paddleW / 2, 7.f});
-            break;
-
-        case BO_PADDLE_NARROW:
-            paddleW = std::max(paddleW - 30.f, 40.f);
-            paddle.setSize({paddleW, 14.f});
-            paddle.setOrigin({paddleW / 2, 7.f});
-            break;
-
-        case BO_BALL_FAST:
-            globalBallSpeed = std::min(globalBallSpeed + 60.f, 600.f);
-            for (auto& b : balls) normalizeBall(b);
-            break;
-
-        case BO_BALL_SLOW:
-            globalBallSpeed = std::max(globalBallSpeed - 60.f, 140.f);
-            for (auto& b : balls) normalizeBall(b);
-            break;
-
-        case BO_STICKY:
-            for (auto& b : balls) b.sticky = true;
-            break;
-
-        case BO_BOTTOM_SHIELD:
-            bottomShield = true;
-            break;
-
-        case BO_EXTRA_BALL:
-            spawnBall(20.f, 0);
-            launchBall(balls.back());
-            break;
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════
-//  Обработка столкновений
-// ═══════════════════════════════════════════════════════════════
+//Столкновения
 void Game::handleBallBlockCollision(Ball& ball) {
     for (auto& blk : blocks) {
-        if (!blk.alive) continue;
+        if (!blk->alive) continue;
         bool fTop;
-        if (!ballHitsRect(ball, blk.shape.getGlobalBounds(), fTop)) continue;
+        if (!ballHitsRect(ball, blk->shape.getGlobalBounds(), fTop)) continue;
 
         if (fTop) ball.vel.y = -ball.vel.y;
         else      ball.vel.x = -ball.vel.x;
 
-        if (blk.type == BT_INDESTRUCTIBLE) continue;
+        //обработчик удара без switch
+        score += blk->onHit(*this);
+        // Обновляем цвет (MultiHpBlock меняет hp)
+        if (blk->alive)
+            blk->shape.setFillColor(blockColor(*blk));
 
-        blk.hp--;
-        score++;
-
-        if (blk.type == BT_SPEED) {
-            globalBallSpeed = std::min(globalBallSpeed + 20.f, 600.f);
-            normalizeBall(ball);
-        }
-
-        blk.shape.setFillColor(blockColor(blk.type, blk.hp));
-
-        if (blk.hp <= 0) {
-            blk.alive = false;
-            if (blk.hasBonus) {
-                auto pos = blk.shape.getPosition();
-                spawnFallingBonus(pos.x + BLOCK_W / 2 - 12, pos.y, blk.hiddenBonus);
-            }
-        }
-        break; // один мяч — один блок за тик
+        break; // один мяч - один блок за тик
     }
 }
 
@@ -267,30 +191,28 @@ void Game::handleBallBallCollision() {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  Обновление (один тик)
-// ═══════════════════════════════════════════════════════════════
+//Обновление (один тик)
 void Game::update(float dt) {
     if (gameOver || win_condition) return;
 
-    // ── Движение ракетки ───────────────────────────────────────
+    //Движение ракетки 
     float px = paddle.getPosition().x;
     if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Left))  px -= 400.f * dt;
     if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Right)) px += 400.f * dt;
     px = std::max(paddleW / 2, std::min((float)WIN_W - paddleW / 2, px));
     paddle.setPosition({px, PADDLE_Y});
 
-    // ── Движущийся блок ────────────────────────────────────────
+    //Движущийся блок
     if (movingBlock && movingBlock->alive) {
         auto& mb = *movingBlock;
         mb.shape.move({mb.vel.x * dt, 0.f});
         auto mbp = mb.shape.getPosition();
-        if (mbp.x < 0)              mb.vel.x =  std::abs(mb.vel.x);
+        if (mbp.x < 0)               mb.vel.x =  std::abs(mb.vel.x);
         if (mbp.x + BLOCK_W > WIN_W) mb.vel.x = -std::abs(mb.vel.x);
 
         for (auto& blk : blocks) {
-            if (!blk.alive) continue;
-            if (rectsIntersect(mb.shape.getGlobalBounds(), blk.shape.getGlobalBounds())) {
+            if (!blk->alive) continue;
+            if (rectsIntersect(mb.shape.getGlobalBounds(), blk->shape.getGlobalBounds())) {
                 mb.vel.x = -mb.vel.x;
                 mb.shape.move({-mb.vel.x * dt * 2, 0.f});
                 break;
@@ -298,7 +220,7 @@ void Game::update(float dt) {
         }
     }
 
-    // ── Траекторный бонус ──────────────────────────────────────
+    //Траекторный бонус 
     if (hasTrajectoryBonus) {
         trajectoryTimer += dt;
         if (trajectoryTimer > 4.f) {
@@ -314,7 +236,7 @@ void Game::update(float dt) {
         }
     }
 
-    // ── Движение мячей ─────────────────────────────────────────
+    //Движение мячей 
     for (auto& ball : balls) {
         if (!ball.alive) continue;
 
@@ -326,7 +248,7 @@ void Game::update(float dt) {
         ball.shape.move(ball.vel * dt);
         auto bp = ball.shape.getPosition();
 
-        // Стены
+        //Стены
         if (bp.x - BALL_RADIUS < 0) {
             ball.shape.setPosition({BALL_RADIUS, bp.y});
             ball.vel.x = -ball.vel.x;
@@ -340,14 +262,14 @@ void Game::update(float dt) {
             ball.vel.y = -ball.vel.y;
         }
 
-        // Щит снизу
+        //Щит снизу
         if (bottomShield && bp.y + BALL_RADIUS >= WIN_H - 8.f) {
             ball.shape.setPosition({bp.x, WIN_H - 8.f - BALL_RADIUS});
-            ball.vel.y  = -ball.vel.y;
+            ball.vel.y   = -ball.vel.y;
             bottomShield = false;
         }
 
-        // Ракетка
+        //Ракетка
         auto padB = paddle.getGlobalBounds();
         if (bp.y + BALL_RADIUS >= padB.position.y &&
             bp.y - BALL_RADIUS <= padB.position.y + padB.size.y &&
@@ -364,7 +286,7 @@ void Game::update(float dt) {
         handleBallBlockCollision(ball);
         handleBallMovingBlock(ball);
 
-        // Мяч упал за нижний край
+        //Мяч упал за нижний край
         if (bp.y - BALL_RADIUS > WIN_H) {
             ball.alive = false;
             int aliveCnt = 0;
@@ -388,38 +310,36 @@ void Game::update(float dt) {
         }
     }
 
-    // Если все мячи мертвы — восстанавливаем один
+    //Если все мячи мертвы — восстанавливаем один
     int aliveCnt = 0;
     for (auto& b : balls) if (b.alive) aliveCnt++;
     if (aliveCnt == 0) { balls.clear(); spawnBall(); }
 
     handleBallBallCollision();
 
-    // ── Падающие бонусы ────────────────────────────────────────
+    //Падающие бонусы: полиморфный apply 
     for (auto& fb : bonuses) {
-        if (!fb.alive) continue;
-        fb.shape.move({0.f, fb.vy * dt});
-        if (rectsIntersect(fb.shape.getGlobalBounds(), paddle.getGlobalBounds())) {
-            applyBonus(fb.type);
-            fb.alive = false;
+        if (!fb->alive) continue;
+        fb->shape.move({0.f, fb->vy * dt});
+        if (rectsIntersect(fb->shape.getGlobalBounds(), paddle.getGlobalBounds())) {
+            fb->apply(*this);   //  полиморфизм вместо switch
+            fb->alive = false;
         }
-        if (fb.shape.getPosition().y > WIN_H) fb.alive = false;
+        if (fb->shape.getPosition().y > WIN_H) fb->alive = false;
     }
     bonuses.erase(
         std::remove_if(bonuses.begin(), bonuses.end(),
-                       [](const FallingBonus& fb){ return !fb.alive; }),
+                       [](const std::unique_ptr<IBonus>& fb){ return !fb->alive; }),
         bonuses.end());
 
-    // ── Проверка победы ────────────────────────────────────────
+    //Проверка победы
     bool anyDestructible = false;
     for (auto& blk : blocks)
-        if (blk.alive && blk.type != BT_INDESTRUCTIBLE) anyDestructible = true;
+        if (blk->alive && blk->isDestructible()) anyDestructible = true;
     if (!anyDestructible) win_condition = true;
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  Отрисовка
-// ═══════════════════════════════════════════════════════════════
+//Отрисовка
 void Game::drawText(const std::string& s, float x, float y,
                     unsigned sz, sf::Color col)
 {
@@ -434,11 +354,11 @@ void Game::draw() {
 
     // Блоки
     for (auto& blk : blocks) {
-        if (!blk.alive) continue;
-        win.draw(blk.shape);
-        if (blk.type == BT_MULTI_HP) {
-            auto pos = blk.shape.getPosition();
-            drawText(std::to_string(blk.hp), pos.x + BLOCK_W / 2 - 5, pos.y + 3, 11);
+        if (!blk->alive) continue;
+        win.draw(blk->shape);
+        if (int hp = blk->displayHp(); hp > 0) {
+            auto pos = blk->shape.getPosition();
+            drawText(std::to_string(hp), pos.x + BLOCK_W / 2 - 5, pos.y + 3, 11);
         }
     }
 
@@ -450,7 +370,7 @@ void Game::draw() {
     }
 
     // Бонусы, щит, ракетка, мячи
-    for (auto& fb : bonuses) if (fb.alive) win.draw(fb.shape);
+    for (auto& fb : bonuses) if (fb->alive) win.draw(fb->shape);
     if (bottomShield) win.draw(shield);
     win.draw(paddle);
     for (auto& b : balls) if (b.alive) win.draw(b.shape);
@@ -467,14 +387,14 @@ void Game::draw() {
     drawText("Space=Launch  R=Restart  M=MovBlock  T=Trajectory  Esc=Quit",
              10, WIN_H - 22, 12, sf::Color(140, 140, 140));
 
-    // Экран завершения игры
+    // Экран завершения
     if (gameOver || win_condition) {
         sf::RectangleShape overlay({(float)WIN_W, (float)WIN_H});
         overlay.setFillColor(sf::Color(0, 0, 0, 160));
         win.draw(overlay);
 
         std::string msg = win_condition ? "YOU WIN!" : "GAME OVER";
-        sf::Color   mc  = win_condition ? sf::Color(80, 255, 80) : sf::Color(255, 80, 80);
+        sf::Color   mc  = win_condition ? sf::Color(80,255,80) : sf::Color(255,80,80);
         sf::Text t(font, msg, 48);
         t.setFillColor(mc);
         auto lb = t.getLocalBounds();
@@ -489,9 +409,7 @@ void Game::draw() {
     win.display();
 }
 
-// ═══════════════════════════════════════════════════════════════
 //  Главный игровой цикл
-// ═══════════════════════════════════════════════════════════════
 void Game::run() {
     sf::Clock clock;
     while (win.isOpen()) {
